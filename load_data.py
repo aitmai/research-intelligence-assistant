@@ -20,6 +20,7 @@ from sqlalchemy.orm import sessionmaker
 from config import Config
 from models import Document, Chunk, Brief, Signal, RunHistory
 from core.indexer import VectorIndex, hash_text
+from core.index_sync import ensure_document_indexed
 
 SAMPLE_TEXT = Path("sample_data/demo_filing.txt").read_text()
 
@@ -35,7 +36,11 @@ def main():
     content_hash = hash_text(SAMPLE_TEXT)
     existing = db.scalar(select(Document).where(Document.content_hash == content_hash))
     if existing:
-        print("Seed data already present (matched by content hash) — skipping.")
+        # The SQL rows can outlive the vector store (Postgres + ephemeral
+        # disk), so make sure the seed document is still searchable.
+        restored = ensure_document_indexed(db, VectorIndex(), existing, SAMPLE_TEXT)
+        print("Seed data already present (matched by content hash) — skipping."
+              + (f" Re-indexed {restored} missing chunk vector(s)." if restored else ""))
         return
 
     index = VectorIndex()

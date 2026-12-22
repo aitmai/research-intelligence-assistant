@@ -24,6 +24,7 @@ from sqlalchemy.orm import sessionmaker
 from config import Config
 from models import Base, Document, Chunk, Brief, Signal, RunHistory
 from core.indexer import VectorIndex, hash_text
+from core.index_sync import ensure_document_indexed
 from core.claude_client import ClaudeExtractor
 from core.retriever import run_extraction
 from ingestion.loaders import load_upload
@@ -75,7 +76,11 @@ def ingest_document(db, index, source_type, title, text, company_ticker=None, fi
     h = hash_text(text)
     existing = db.scalar(select(Document).where(Document.content_hash == h))
     if existing:
-        return existing, True  # cache hit, no re-indexing needed
+        # SQL says we've seen this text, but the vector store may not agree
+        # (ephemeral disk, wiped ./chroma_store). Rebuild any missing vectors
+        # so retrieval never silently comes back empty for a known document.
+        ensure_document_indexed(db, index, existing, text)
+        return existing, True
 
     doc = Document(
         source_type=source_type,
