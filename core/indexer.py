@@ -63,13 +63,20 @@ class VectorIndex:
             return []
         vectors = self.embedder.embed_documents(chunks)
         vector_ids = [f"doc{document_id}-chunk{i}" for i in range(len(chunks))]
-        self.collection.add(
+        # upsert, not add: Chroma's add() silently keeps the existing vector
+        # when an id is already present, so re-indexing a document (see
+        # core/index_sync.py) would quietly do nothing.
+        self.collection.upsert(
             ids=vector_ids,
             embeddings=vectors,
             documents=chunks,
             metadatas=[{"document_id": document_id, "chunk_index": i} for i in range(len(chunks))],
         )
         return vector_ids
+
+    def vector_ids_for_document(self, document_id: int) -> List[str]:
+        """Ids of every vector stored for `document_id` (metadata only, no embeddings)."""
+        return self.collection.get(where={"document_id": document_id}, include=[])["ids"]
 
     def query(self, query_text: str, top_k: int = None, where: dict = None) -> List[Tuple[str, dict, float]]:
         """Returns list of (chunk_text, metadata, distance) sorted by relevance."""

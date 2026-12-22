@@ -35,7 +35,7 @@ change per mode. See `core/retriever.py` for the shared orchestration layer.
 - SEC EDGAR ingestion for live 10-K/10-Q pulls, with a bundled sample filing
   for offline/demo use
 - Dark-themed Flask dashboard for both modes
-- 27-test pytest suite, fully mocked (no live API/network calls required to
+- 38-test pytest suite, fully mocked (no live API/network calls required to
   run tests)
 
 ## Tech Stack
@@ -167,6 +167,9 @@ Starter-plan-and-up feature).
    real production data. If that matters, point `DATABASE_URL` at a
    Render-managed Postgres instance (free tier available) so briefs/signals
    persist even though the Chroma vector index still resets on redeploy.
+   That's safe: when a known document comes back with its vectors missing,
+   `core/index_sync.py` re-embeds them from the chunk text stored in SQL,
+   so retrieval never silently comes back empty.
 
 ## Security Note
 
