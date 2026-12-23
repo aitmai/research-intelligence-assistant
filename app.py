@@ -122,8 +122,8 @@ def brief():
         return render_template("brief.html")
 
     topic = request.form.get("topic", "").strip()
-    files = request.files.getlist("documents")
-    if not topic or not files or files == [None]:
+    files = [f for f in request.files.getlist("documents") if f.filename]
+    if not topic or not files:
         flash("Please provide a topic and at least one document.")
         return redirect(url_for("brief"))
 
@@ -141,8 +141,6 @@ def brief():
 
     try:
         for f in files:
-            if not f or not f.filename:
-                continue
             save_path = UPLOAD_DIR / f.filename
             f.save(save_path)
             text = load_upload(str(save_path))

@@ -84,3 +84,53 @@ def test_brief_blocked_once_daily_extraction_cap_reached(client, monkeypatch):
     db = app_module.SessionLocal()
     # exactly 2 real runs happened; the 3rd request never reached extraction
     assert db.query(RunHistory).count() == 2
+
+
+def test_brief_rejects_empty_filename_without_using_existing_documents(client, monkeypatch):
+    from unittest.mock import Mock
+
+    import app as app_module
+    from models import Brief, RunHistory
+
+    # A previous request has populated the shared vector index.
+    client.post(
+        "/brief",
+        data={
+            "topic": "Previous topic",
+            "documents": (io.BytesIO(b"Previous private research."), "previous.txt"),
+        },
+        content_type="multipart/form-data",
+    )
+    extraction = Mock(wraps=app_module.run_extraction)
+    monkeypatch.setattr(app_module, "run_extraction", extraction)
+
+    # Browsers may submit an empty file input as a file with no filename.
+    response = client.post(
+        "/brief",
+        data={"topic": "New topic", "documents": (io.BytesIO(b""), "")},
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+
+    assert b"Please provide a topic and at least one document" in response.data
+    extraction.assert_not_called()
+    with app_module.SessionLocal() as db:
+        assert db.query(Brief).count() == 1
+        assert db.query(RunHistory).count() == 1
+
+
+def test_brief_accepts_valid_document_alongside_empty_file_input(client):
+    response = client.post(
+        "/brief",
+        data={
+            "topic": "Mixed file inputs",
+            "documents": [
+                (io.BytesIO(b""), ""),
+                (io.BytesIO(b"Selected research text."), "research.txt"),
+            ],
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    assert b"Fake market size for testing" in response.data

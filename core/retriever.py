@@ -27,16 +27,29 @@ def run_extraction(
 ) -> dict:
     """
     1. Retrieve top_k chunks relevant to `query`, optionally scoped to
-       specific document_ids.
+       specific document_ids. None searches the shared index; an empty
+       list explicitly selects no documents.
     2. Tier 1 (Haiku): filter to genuinely relevant chunks.
     3. Tier 2 (Sonnet): synthesize into the mode's structured JSON schema.
 
     Returns a dict with the schema fields plus '_meta' run stats
     (chunks_considered / chunks_used) for the run_history audit log.
     """
-    where = {"document_id": {"$in": document_ids}} if document_ids else None
-    hits = index.query(query, top_k=top_k, where=where)
+    if document_ids is not None and not document_ids:
+        # An explicit empty scope must never fall back to the shared index.
+        hits = []
+    else:
+        where = {"document_id": {"$in": document_ids}} if document_ids is not None else None
+        hits = index.query(query, top_k=top_k, where=where)
+
     candidate_chunks = [text for text, _meta, _dist in hits]
+    if not candidate_chunks:
+        # There is no retrieved evidence to ground a synthesis call.
+        return {
+            "error": "No document chunks found for this extraction.",
+            "confidence": "low",
+            "_meta": {"chunks_considered": 0, "chunks_used": 0},
+        }
 
     relevant_chunks, considered = extractor.filter_relevant_chunks(query, candidate_chunks)
     result = extractor.synthesize(mode, relevant_chunks, **prompt_vars)
