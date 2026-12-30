@@ -4,16 +4,17 @@ Mode-aware retrieval + extraction orchestration.
 This is the one function both product modes call:
     run_extraction(mode, query, document_ids, **prompt_vars)
 
-Same retrieval layer (VectorIndex), same two-tier Claude pipeline
-(ClaudeExtractor) — the only thing that changes between "opportunity brief"
-and "signal monitor" is the query text, the metadata filter, and the
-prompt_vars passed through to the synthesis prompt.
+Both modes use VectorIndex and ClaudeExtractor. Signal Monitor also checks
+the generated quote against the same excerpts used for synthesis.
 """
 from __future__ import annotations
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 
-from core.indexer import VectorIndex
-from core.claude_client import ClaudeExtractor
+from core.quote_validator import quote_status
+
+if TYPE_CHECKING:
+    from core.indexer import VectorIndex
+    from core.claude_client import ClaudeExtractor
 
 
 def run_extraction(
@@ -30,6 +31,7 @@ def run_extraction(
        specific document_ids.
     2. Tier 1 (Haiku): filter to genuinely relevant chunks.
     3. Tier 2 (Sonnet): synthesize into the mode's structured JSON schema.
+    4. For signals, check the quote against only the excerpts used in step 3.
 
     Returns a dict with the schema fields plus '_meta' run stats
     (chunks_considered / chunks_used) for the run_history audit log.
@@ -45,4 +47,17 @@ def run_extraction(
         "chunks_considered": considered,
         "chunks_used": len(relevant_chunks),
     }
+    if mode != "monitor":
+        return result
+    if result.get("error"):
+        # Failed extractions must never carry a quote through to the timeline.
+        result.pop("key_quote", None)
+        return result
+
+    status = quote_status(result.get("key_quote"), relevant_chunks)
+    result["_meta"]["quote_status"] = status
+    if status != "verified":
+        result["key_quote"] = ""
+    if status in ("invalid", "unmatched"):
+        result["confidence"] = "low"
     return result

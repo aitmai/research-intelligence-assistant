@@ -43,7 +43,7 @@ class FakeExtractor:
                 "guidance_direction": "lowered",
                 "margin_trend": "declining",
                 "sentiment_score": -0.25,
-                "key_quote": "fake key quote",
+                "key_quote": "Gross margin for the quarter was 62.4%",
                 "confidence": "high",
             }
         raise ValueError(f"Unknown mode: {mode}")
@@ -55,10 +55,11 @@ def client(temp_chroma_path, temp_db_url, monkeypatch):
     FakeExtractor so route tests never make a real network/API call."""
     from config import Config
     monkeypatch.setattr(Config, "CHROMA_PATH", temp_chroma_path)
+    monkeypatch.setattr(Config, "DATABASE_URL", "sqlite:///:memory:")
 
     import app as app_module
     from sqlalchemy import create_engine
-    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.orm import close_all_sessions, sessionmaker
     from models import Base
     from core.indexer import VectorIndex
 
@@ -73,5 +74,10 @@ def client(temp_chroma_path, temp_db_url, monkeypatch):
     monkeypatch.setattr(app_module, "get_extractor", lambda: fake_extractor)
 
     app_module.app.config["TESTING"] = True
-    with app_module.app.test_client() as c:
-        yield c
+    try:
+        with app_module.app.test_client() as c:
+            yield c
+    finally:
+        # Release SQLite's file handles before temp_db_url removes the file on Windows.
+        close_all_sessions()
+        engine.dispose()
