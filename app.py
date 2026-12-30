@@ -255,6 +255,8 @@ def monitor():
             )
             if result.get("error"):
                 flash(f"Extraction completed with an error for {title}: {result['error']}")
+            elif result.get("_meta", {}).get("quote_status") in ("invalid", "unmatched"):
+                flash(f"Could not verify the quote for {title}. Review this signal against the filing.")
             signal = Signal(
                 document_id=doc.id,
                 company_ticker=ticker,

@@ -14,8 +14,9 @@ pipeline and two product modes:
   structured guidance/margin/sentiment signals, tracked over time.
 
 Both modes share the same chunking, embedding, vector store, and two-tier
-Claude extraction pipeline — only the prompt template and output schema
-change per mode. See `core/retriever.py` for the shared orchestration layer.
+Claude extraction pipeline. Signal Monitor also checks each proposed quote
+against the excerpts used for synthesis. See `core/retriever.py` for the
+shared orchestration layer.
 
 ## Features
 
@@ -35,8 +36,7 @@ change per mode. See `core/retriever.py` for the shared orchestration layer.
 - SEC EDGAR ingestion for live 10-K/10-Q pulls, with a bundled sample filing
   for offline/demo use
 - Dark-themed Flask dashboard for both modes
-- 27-test pytest suite, fully mocked (no live API/network calls required to
-  run tests)
+- Offline tests with mocked Claude calls
 
 ## Tech Stack
 
@@ -89,6 +89,43 @@ Sonnet) · scikit-learn · SQLite/Postgres · SEC EDGAR API
    ```
    All tests run fully offline — Claude API calls are mocked, so no API key
    or network access is required just to run `pytest`.
+
+### Signal Monitor quote verification
+
+Before saving a new signal, the monitor checks that the quote appears in
+one excerpt sent to the model. It ignores differences in whitespace and
+cleans HTML from filing excerpts. Matching is case-sensitive and preserves
+numeric boundaries. For example, a filing that reports `62.4%` cannot
+support `72.4%` or the substring `2.4%`.
+
+The extraction result includes a transient `_meta.quote_status` field.
+
+| Status | What happens |
+| --- | --- |
+| `verified` | Keep the quote and the model's confidence. |
+| `absent` | An explicitly empty quote is allowed. Keep confidence unchanged. |
+| `invalid` | A missing, non-string, punctuation-only or 20+ word quote is removed. Set confidence to low. |
+| `unmatched` | No single excerpt contains the quote. Remove it and set confidence to low. |
+
+Rejected quotes trigger a review message. The timeline shows **No verified
+quote** for blank values. This checks wording only. It cannot establish
+whether the quote supports the predicted trend. Previously saved rows are
+unchanged.
+
+Run the matching and extraction tests from the repository root using
+Python 3.11+ with no extra packages or API keys.
+
+```bash
+python -m unittest -v tests.test_quote_validator
+```
+
+After installing the project dependencies, run the Flask and SQLite
+checks or the full suite.
+
+```bash
+python -m pytest -v tests/test_routes_monitor.py
+python -m pytest -q
+```
 
 ### Using the Signal Monitor without live EDGAR access
 

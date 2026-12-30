@@ -14,7 +14,30 @@ def test_monitor_post_with_sample_data_creates_signal(client):
     assert resp.status_code == 200
     assert b"Signal Timeline: DEMO" in resp.data
     assert b"lowered" in resp.data  # from FakeExtractor
-    assert b"fake key quote" in resp.data
+    assert b"Gross margin for the quarter was 62.4%" in resp.data
+    assert b"badge-high" in resp.data
+
+
+def test_monitor_drops_fabricated_quote_before_saving(client, monkeypatch):
+    import app
+    from models import Signal
+
+    fabricated = "Gross margin for the quarter was 72.4%"
+    monkeypatch.setattr(app.get_extractor(), "synthesize", lambda *args, **kwargs: {
+        "key_quote": fabricated, "confidence": "high", "margin_trend": "declining",
+    })
+    response = client.post("/monitor", data={"ticker": "demo", "use_sample": "on"})
+    assert b"Could not verify the quote" in response.data
+    with app.SessionLocal() as db:
+        signal = db.query(Signal).one()
+        assert signal.key_quote == ""
+        assert signal.confidence == "low"
+        assert signal.margin_trend == "declining"
+    for page in (response, client.get("/monitor/DEMO")):
+        assert page.status_code == 200
+        assert fabricated.encode() not in page.data
+        assert b"No verified quote" in page.data
+        assert b"badge-low" in page.data
 
 
 def test_monitor_timeline_view_shows_past_signals(client):
