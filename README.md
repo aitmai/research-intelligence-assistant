@@ -28,6 +28,14 @@ change per mode. See `core/retriever.py` for the shared orchestration layer.
   embedder for dev/demo, with a one-line swap point for a real embedding API
 - Content-hash deduping so the same document is never re-chunked or
   re-embedded twice
+- Vector index kept in step with SQL: the first time each process opens the
+  index, chunks whose vectors are missing are re-embedded from the text in
+  the `chunks` table, and vectors with no matching chunk row are deleted
+- Scoped retrieval never widens: if a brief or filing has no searchable
+  text, no model is called and the page says so
+- Signal Monitor quote check: `key_quote` is kept only if it appears in the
+  excerpts the model was given (signs, currency symbols and numbers must
+  match exactly); otherwise it is removed and confidence is set to `low`
 - Confidence-scored structured outputs (`high`/`medium`/`low`) so low-signal
   extractions get flagged for human review instead of presented as fact
 - SQLite/Postgres persistence via SQLAlchemy (documents, chunks, briefs,
@@ -35,7 +43,7 @@ change per mode. See `core/retriever.py` for the shared orchestration layer.
 - SEC EDGAR ingestion for live 10-K/10-Q pulls, with a bundled sample filing
   for offline/demo use
 - Dark-themed Flask dashboard for both modes
-- 27-test pytest suite, fully mocked (no live API/network calls required to
+- 108-test pytest suite, fully mocked (no live API/network calls required to
   run tests)
 
 ## Tech Stack
@@ -123,9 +131,12 @@ runs the exact same pipeline against a bundled sample 10-K excerpt in
 
 `gunicorn` is already in `requirements.txt` and a `render.yaml` Blueprint is
 included for one-click infra-as-code deployment. Tables are also
-auto-created on app startup (`Base.metadata.create_all()` in `app.py`), and
-`load_data.py` is idempotent — safe to run on every deploy without creating
-duplicate seed rows. Together, this means **neither option below requires
+auto-created on app startup (`ensure_schema()` in `models.py`, called from
+`app.py`). It also adds columns introduced after a database was first
+created (currently `signals.quote_verdict`) with `ALTER TABLE`, and skips
+any that already exist, so an existing `via.db` or Postgres database
+upgrades in place. `load_data.py` is idempotent — safe to run on every
+deploy without creating duplicate seed rows. Together, this means **neither option below requires
 Shell access**, which the free instance type doesn't support (Shell is a
 Starter-plan-and-up feature).
 

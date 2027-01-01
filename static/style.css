@@ -109,3 +109,4 @@ th { color: var(--muted); font-size: 13px; text-transform: uppercase; }
 .flash { background: rgba(232,201,122,0.15); border: 1px solid var(--warn); border-radius: 6px; padding: 12px; margin-bottom: 16px; color: var(--warn); }
 
 .meta { color: var(--muted); font-size: 13px; }
+.quote-rejected { color: var(--bad); font-size: 13px; }

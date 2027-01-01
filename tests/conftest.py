@@ -3,6 +3,7 @@ import sys
 import tempfile
 import shutil
 import pytest
+from sqlalchemy.orm import close_all_sessions
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -25,10 +26,17 @@ def temp_db_url():
 class FakeExtractor:
     """Stand-in for ClaudeExtractor in route tests — no network/API calls."""
 
+    # taken word for word from sample_data/demo_filing.txt
+    monitor_quote = "margin pressure to persist through the next two quarters"
+
+    def __init__(self):
+        self.model_calls = 0
+
     def filter_relevant_chunks(self, question, chunks):
         return chunks, len(chunks)
 
     def synthesize(self, mode, context_chunks, **prompt_vars):
+        self.model_calls += 1
         if mode == "brief":
             return {
                 "market_size": "Fake market size for testing.",
@@ -43,7 +51,7 @@ class FakeExtractor:
                 "guidance_direction": "lowered",
                 "margin_trend": "declining",
                 "sentiment_score": -0.25,
-                "key_quote": "fake key quote",
+                "key_quote": self.monitor_quote,
                 "confidence": "high",
             }
         raise ValueError(f"Unknown mode: {mode}")
@@ -74,4 +82,8 @@ def client(temp_chroma_path, temp_db_url, monkeypatch):
 
     app_module.app.config["TESTING"] = True
     with app_module.app.test_client() as c:
+        c.fake_extractor = fake_extractor
         yield c
+
+    close_all_sessions()
+    engine.dispose()

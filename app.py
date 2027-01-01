@@ -22,10 +22,12 @@ from sqlalchemy import create_engine, select, func
 from sqlalchemy.orm import sessionmaker
 
 from config import Config
-from models import Base, Document, Chunk, Brief, Signal, RunHistory
+from models import Document, Chunk, Brief, Signal, RunHistory, ensure_schema
 from core.indexer import VectorIndex, hash_text
 from core.claude_client import ClaudeExtractor
-from core.retriever import run_extraction
+from core.quote_check import NOT_FOUND
+from core.reconcile import reconcile_index
+from core.retriever import run_extraction, NoEvidenceError
 from ingestion.loaders import load_upload
 from ingestion import edgar_fetch
 
@@ -46,16 +48,26 @@ SessionLocal = sessionmaker(bind=engine)
 # platforms/tiers with no shell access (e.g. Render's free instance type) —
 # create_tables.py is still useful for local dev clarity, but the app no
 # longer depends on someone running it manually before first launch.
-Base.metadata.create_all(engine)
+# ensure_schema() also adds columns introduced after a database was created.
+ensure_schema(engine)
 
 _index = None
 _extractor = None
 
 
 def get_index() -> VectorIndex:
+    """Opens the vector index once per process and first syncs it with the chunks table."""
     global _index
     if _index is None:
-        _index = VectorIndex()
+        index = VectorIndex()
+        db = SessionLocal()
+        try:
+            reconcile_index(db, index)
+        except Exception:
+            logger.exception("Could not reconcile the vector index with the database")
+        finally:
+            db.close()
+        _index = index
     return _index
 
 
@@ -123,7 +135,7 @@ def brief():
 
     topic = request.form.get("topic", "").strip()
     files = request.files.getlist("documents")
-    if not topic or not files or files == [None]:
+    if not topic or not any(f and f.filename for f in files):
         flash("Please provide a topic and at least one document.")
         return redirect(url_for("brief"))
 
@@ -156,6 +168,9 @@ def brief():
             document_ids=document_ids,
             topic=topic,
         )
+    except NoEvidenceError as e:
+        flash(f"No brief was generated. {e}")
+        return redirect(url_for("brief"))
     except Exception as e:
         # Covers PDF/HTML parsing failures, DB errors, and anything else
         # outside the already-guarded Claude API call. Logged so the full
@@ -247,14 +262,21 @@ def monitor():
                 db, index, "edgar_10k", title, text,
                 company_ticker=ticker, filing_date=filing_date,
             )
-            result = run_extraction(
-                index, extractor, mode="monitor",
-                query=f"Revenue guidance, margin commentary, and management sentiment for {ticker}",
-                document_ids=[doc.id],
-                ticker=ticker,
-            )
+            try:
+                result = run_extraction(
+                    index, extractor, mode="monitor",
+                    query=f"Revenue guidance, margin commentary, and management sentiment for {ticker}",
+                    document_ids=[doc.id],
+                    ticker=ticker,
+                )
+            except NoEvidenceError as e:
+                flash(f"No signal for {title}. {e}")
+                continue
             if result.get("error"):
                 flash(f"Extraction completed with an error for {title}: {result['error']}")
+            if result.get("quote_verdict") == NOT_FOUND:
+                flash(f"The key quote for {title} was not found in the filing excerpts. "
+                      f"It was removed and confidence set to low.")
             signal = Signal(
                 document_id=doc.id,
                 company_ticker=ticker,
@@ -263,6 +285,7 @@ def monitor():
                 margin_trend=result.get("margin_trend"),
                 sentiment_score=result.get("sentiment_score"),
                 key_quote=result.get("key_quote"),
+                quote_verdict=result.get("quote_verdict"),
                 confidence=result.get("confidence"),
             )
             db.add(signal)

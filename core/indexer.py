@@ -8,7 +8,7 @@ templates layered on top in core/prompts.py.
 """
 from __future__ import annotations
 import hashlib
-from typing import List, Tuple
+from typing import List, Set, Tuple
 
 import chromadb
 from llama_index.core.schema import Document as LlamaDocument
@@ -58,18 +58,46 @@ class VectorIndex:
         self.embedder.fit(corpus)
 
     def add_chunks(self, document_id: int, chunks: List[str]) -> List[str]:
-        """Embeds and stores chunks; returns the vector_id assigned to each chunk."""
+        """
+        Embeds and stores a document's chunks, replacing anything already
+        stored under that document_id; returns the vector_id of each chunk.
+        """
+        self.collection.delete(where={"document_id": document_id})
         if not chunks:
             return []
-        vectors = self.embedder.embed_documents(chunks)
         vector_ids = [f"doc{document_id}-chunk{i}" for i in range(len(chunks))]
-        self.collection.add(
-            ids=vector_ids,
-            embeddings=vectors,
-            documents=chunks,
-            metadatas=[{"document_id": document_id, "chunk_index": i} for i in range(len(chunks))],
+        self.write_vectors(
+            vector_ids,
+            chunks,
+            [{"document_id": document_id, "chunk_index": i} for i in range(len(chunks))],
         )
         return vector_ids
+
+    def write_vectors(self, ids: List[str], texts: List[str], metadatas: List[dict]) -> None:
+        """Embeds texts and upserts them under the given ids."""
+        if not ids:
+            return
+        self.collection.upsert(
+            ids=ids,
+            embeddings=self.embedder.embed_documents(texts),
+            documents=texts,
+            metadatas=metadatas,
+        )
+
+    def stored_ids(self, page_size: int = 1000) -> Set[str]:
+        """All vector ids currently in the collection."""
+        ids: Set[str] = set()
+        offset = 0
+        while True:
+            page = self.collection.get(include=[], limit=page_size, offset=offset)["ids"]
+            ids.update(page)
+            if len(page) < page_size:
+                return ids
+            offset += page_size
+
+    def delete_vectors(self, ids: List[str]) -> None:
+        if ids:
+            self.collection.delete(ids=ids)
 
     def query(self, query_text: str, top_k: int = None, where: dict = None) -> List[Tuple[str, dict, float]]:
         """Returns list of (chunk_text, metadata, distance) sorted by relevance."""
