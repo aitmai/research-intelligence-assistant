@@ -13,7 +13,13 @@
       <td><span class="badge badge-{{ s.guidance_direction }}">{{ s.guidance_direction }}</span></td>
       <td>{{ s.margin_trend }}</td>
       <td>{{ "%.2f"|format(s.sentiment_score) if s.sentiment_score is not none else "-" }}</td>
-      <td>"{{ s.key_quote }}"</td>
+      <td>
+        {% if s.key_quote %}<q>{{ s.key_quote }}</q>{% else %}-{% endif %}
+        {% if s.quote_verdict == "found" %}<div class="meta">Found in filing</div>
+        {% elif s.quote_verdict == "not_found" %}<div class="quote-rejected">Model quote not found in the filing, removed</div>
+        {% elif s.quote_verdict == "too_short" %}<div class="meta">Quote too short to verify, removed</div>
+        {% endif %}
+      </td>
       <td><span class="badge badge-{{ s.confidence }}">{{ s.confidence }}</span></td>
     </tr>
     {% else %}

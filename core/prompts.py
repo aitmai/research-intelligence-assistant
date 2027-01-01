@@ -3,7 +3,8 @@ Mode-specific prompt templates and JSON schemas.
 
 Adding a new mode later means adding one entry here — the retrieval and
 extraction pipeline in core/retriever.py and core/claude_client.py is
-mode-agnostic.
+mode-agnostic. A mode that asks for a verbatim quote sets "quote_field" so
+the retriever checks that quote against the excerpts.
 """
 
 TAG_PROMPT = """You are filtering research passages for relevance.
@@ -86,5 +87,6 @@ MODES = {
     "monitor": {
         "schema": SIGNAL_SCHEMA,
         "synthesis_prompt": SIGNAL_SYNTHESIS_PROMPT,
+        "quote_field": "key_quote",
     },
 }

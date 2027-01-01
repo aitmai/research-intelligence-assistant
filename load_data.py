@@ -18,14 +18,16 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from config import Config
-from models import Document, Chunk, Brief, Signal, RunHistory
+from models import Document, Chunk, Brief, Signal, RunHistory, ensure_schema
 from core.indexer import VectorIndex, hash_text
+from core.quote_check import check_quote
 
 SAMPLE_TEXT = Path("sample_data/demo_filing.txt").read_text()
 
 
 def main():
     engine = create_engine(Config.DATABASE_URL)
+    ensure_schema(engine)
     Session = sessionmaker(bind=engine)
     db = Session()
 
@@ -70,6 +72,7 @@ def main():
     ))
 
     # --- seed one sample Signal (Mode B), matching the sample filing's actual content ---
+    seed_quote = "the next couple of quarters will likely be choppier than we'd like"
     db.add(Signal(
         document_id=doc.id,
         company_ticker="DEMO",
@@ -77,7 +80,8 @@ def main():
         guidance_direction="lowered",
         margin_trend="declining",
         sentiment_score=-0.2,
-        key_quote="the next couple of quarters will likely be choppier than we'd like",
+        key_quote=seed_quote,
+        quote_verdict=check_quote(seed_quote, [SAMPLE_TEXT]),
         confidence="high",
     ))
 

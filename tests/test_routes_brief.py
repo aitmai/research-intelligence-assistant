@@ -84,3 +84,42 @@ def test_brief_blocked_once_daily_extraction_cap_reached(client, monkeypatch):
     db = app_module.SessionLocal()
     # exactly 2 real runs happened; the 3rd request never reached extraction
     assert db.query(RunHistory).count() == 2
+
+
+def _counts():
+    from models import Brief, RunHistory
+    import app as app_module
+    db = app_module.SessionLocal()
+    return db.query(Brief).count(), db.query(RunHistory).count()
+
+
+def test_brief_empty_file_field_is_treated_as_no_upload(client):
+    client.post("/brief", content_type="multipart/form-data", data={
+        "topic": "Earlier brief", "documents": (io.BytesIO(b"Cold chain logistics demand in tier-2 cities."), "earlier.txt"),
+    })
+    calls_before = client.fake_extractor.model_calls
+
+    resp = client.post("/brief", content_type="multipart/form-data", follow_redirects=True, data={
+        "topic": "Nothing attached", "documents": (io.BytesIO(b""), ""),
+    })
+
+    assert b"Please provide a topic and at least one document" in resp.data
+    assert client.fake_extractor.model_calls == calls_before
+    assert _counts() == (1, 1)
+
+
+def test_brief_blank_text_file_stops_before_the_model(client):
+    client.post("/brief", content_type="multipart/form-data", data={
+        "topic": "Earlier brief", "documents": (io.BytesIO(b"Cold chain logistics demand in tier-2 cities."), "earlier.txt"),
+    })
+    calls_before = client.fake_extractor.model_calls
+
+    resp = client.post("/brief", content_type="multipart/form-data", follow_redirects=True, data={
+        "topic": "Blank upload", "documents": (io.BytesIO(b"   \n\n  "), "blank.txt"),
+    })
+
+    assert b"No brief was generated" in resp.data
+    assert b"no searchable text" in resp.data
+    assert client.fake_extractor.model_calls == calls_before
+    assert _counts() == (1, 1)
+

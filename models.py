@@ -7,9 +7,14 @@ Tables:
   briefs       - Mode A output: one-time "opportunity brief" for a new business idea
   signals      - Mode B output: one structured signal extracted from a filing
   run_history  - audit log of every extraction run (mode, inputs, cost/tokens, timestamp)
+
+create_all() only creates missing tables; it never adds a column to a table
+that already exists. ensure_schema() also adds the columns listed in
+ADDED_COLUMNS, so an existing database picks them up on the next start.
 """
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Text, DateTime, Float, ForeignKey, JSON
+from sqlalchemy import Column, Integer, String, Text, DateTime, Float, ForeignKey, JSON, inspect, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import declarative_base, relationship
 
 Base = declarative_base()
@@ -71,6 +76,7 @@ class Signal(Base):
     margin_trend = Column(String(16), nullable=True)         # "improving" / "declining" / "stable" / "unclear"
     sentiment_score = Column(Float, nullable=True)           # -1.0 .. 1.0
     key_quote = Column(Text, nullable=True)
+    quote_verdict = Column(String(16), nullable=True)         # "found" / "not_found" / "too_short"; NULL = no quote
     confidence = Column(String(16), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -90,3 +96,26 @@ class RunHistory(Base):
     chunks_used = Column(Integer, nullable=True)
     cache_hit = Column(Integer, default=0)  # 0/1 boolean
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+ADDED_COLUMNS = [
+    ("signals", "quote_verdict", "VARCHAR(16)"),
+]
+
+
+def _has_column(engine, table: str, column: str) -> bool:
+    return column in {c["name"] for c in inspect(engine).get_columns(table)}
+
+
+def ensure_schema(engine) -> None:
+    """Creates missing tables and adds ADDED_COLUMNS to existing ones. Safe to run repeatedly."""
+    Base.metadata.create_all(engine)
+    for table, column, sql_type in ADDED_COLUMNS:
+        if _has_column(engine, table, column):
+            continue
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}"))
+        except DBAPIError:
+            if not _has_column(engine, table, column):
+                raise
